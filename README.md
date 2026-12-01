@@ -200,8 +200,8 @@ Benchmarked on a 2800-file TypeScript repo (Apple Silicon):
 
 ## How it works
 
-1. **Discover** — `git ls-files`, filter binary/generated/minified
-2. **Log** — `git log --numstat` for additions/deletions per author
+1. **Discover** — `git ls-tree` at the analysed commit, filter binary/generated/minified from blob contents
+2. **Log** — `git log -z --numstat` for additions/deletions per author, with the same glob and generated-file filters
 3. **Blame** — parallel `git blame --porcelain -w -M -C` via persistent shell workers
 4. **Assemble** — merge into a typed `Report`
 

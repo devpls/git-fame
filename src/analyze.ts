@@ -9,11 +9,11 @@ import {
   writeCache,
 } from './internal/cache/index.js';
 import { Aggregator } from './internal/identity/aggregator/index.js';
-import { createPathFilter } from './internal/filter/matches-user-globs/index.js';
 import { discoverSubmodules } from './internal/git/discover-submodules.js';
 import { resolveTarget } from './internal/git/resolve-target.js';
 import { loadMailmap } from './internal/identity/mailmap/index.js';
 import { assembleReport } from './internal/pipeline/assemble-report.js';
+import { createLogPathFilter } from './internal/pipeline/create-log-path-filter.js';
 import { discover } from './internal/pipeline/discover.js';
 import { runBlamePhase } from './internal/pipeline/run-blame-phase.js';
 import { runLogPhase } from './internal/pipeline/run-log-phase.js';
@@ -144,7 +144,11 @@ export const analyze = async (options: AnalyzeOptions): Promise<Report> => {
   }
 
   options.onProgress?.({ type: 'phase', phase: 'log', path: options.path });
-  const includePath = createPathFilter(includeGlobs, excludeGlobs);
+  const includePath = createLogPathFilter(options.path, {
+    includeGlobs,
+    excludeGlobs,
+    includeGenerated,
+  });
   const logOptions: LogPhaseOptions = {
     ...(target.headSha !== '' && { rev: target.headSha }),
     ...(includePath !== undefined && { includePath }),

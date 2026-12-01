@@ -673,4 +673,34 @@ describe('analyze', () => {
 
     await expect(analyze({ path: dir, rev: 'nope' })).rejects.toBeInstanceOf(InvalidRevError);
   });
+
+  it('excludes generated files from log stats unless include.generated is set', async () => {
+    const dir = buildRepo([
+      {
+        author: 'Alice <a@x>',
+        date: '2024-01-01T00:00:00Z',
+        files: { 'a.ts': 'one\n', 'package-lock.json': '{\n}\n' },
+      },
+      {
+        author: 'Bot <bot@x>',
+        date: '2024-01-02T00:00:00Z',
+        files: { 'package-lock.json': '{\n"a": 1\n}\n' },
+      },
+    ]);
+    createdRepos.push(dir);
+
+    const excluded = await analyze({ path: dir, cache: false });
+    const included = await analyze({ path: dir, include: { generated: true }, cache: false });
+
+    expect(excluded.authors.find((a) => a.email === 'a@x')).toMatchObject({
+      linesAdded: 1,
+      files: 1,
+    });
+    expect(excluded.authors.find((a) => a.email === 'bot@x')).toBeUndefined();
+    expect(included.authors.find((a) => a.email === 'a@x')).toMatchObject({
+      linesAdded: 3,
+      files: 2,
+    });
+    expect(included.authors.find((a) => a.email === 'bot@x')?.commits).toBe(1);
+  });
 });
