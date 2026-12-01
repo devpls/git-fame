@@ -1,1 +1,1 @@
-export { isMinified } from './is-minified.js';
+export { isMinified, MINIFIED_PROBE_BYTES } from './is-minified.js';

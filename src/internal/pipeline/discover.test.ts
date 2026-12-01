@@ -3,11 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NotAGitRepoError } from '../../errors/not-a-git-repo.error.js';
+import { addCommit } from '../../../tests/helpers/add-commit.js';
 import { buildRepo } from '../../../tests/helpers/build-repo.js';
+import { resolveTarget } from '../git/resolve-target.js';
 import { discover } from './discover.js';
 
 const defaultOpts = {
   includeGenerated: false,
+  includeBinary: false,
   includeMinified: true,
   includeGlobs: [],
   excludeGlobs: [],
@@ -34,10 +37,8 @@ describe('discover', () => {
     ]);
     createdRepos.push(dir);
 
-    const result = await discover(dir, defaultOpts);
+    const result = await discover(dir, await resolveTarget(dir, {}), defaultOpts);
 
-    expect(result.headSha).toMatch(/^[0-9a-f]{40}$/);
-    expect(result.headRef).toBe('HEAD');
     expect(result.files.sort()).toEqual(['a.txt', 'b.txt']);
     expect(result.warnings).toEqual([]);
   });
@@ -69,7 +70,7 @@ describe('discover', () => {
       },
     });
 
-    const result = await discover(dir, defaultOpts);
+    const result = await discover(dir, await resolveTarget(dir, {}), defaultOpts);
 
     expect(result.files).toEqual(['text.txt']);
     expect(result.warnings).toHaveLength(1);
@@ -79,13 +80,15 @@ describe('discover', () => {
   it('throws NotAGitRepoError for a non-git directory', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'nfd-nongit-'));
     createdRepos.push(dir);
-    await expect(discover(dir, defaultOpts)).rejects.toBeInstanceOf(NotAGitRepoError);
+    await expect(
+      discover(dir, { headSha: '', headRef: 'HEAD' }, defaultOpts),
+    ).rejects.toBeInstanceOf(NotAGitRepoError);
   });
 
   it('returns an empty files list for an empty repo', async () => {
     const dir = buildRepo([]);
     createdRepos.push(dir);
-    const result = await discover(dir, defaultOpts);
+    const result = await discover(dir, await resolveTarget(dir, {}), defaultOpts);
     expect(result.files).toEqual([]);
   });
 
@@ -99,7 +102,7 @@ describe('discover', () => {
     ]);
     createdRepos.push(dir);
 
-    const result = await discover(dir, defaultOpts);
+    const result = await discover(dir, await resolveTarget(dir, {}), defaultOpts);
 
     expect(result.files).toEqual(['a.txt']);
     expect(result.warnings).toHaveLength(1);
@@ -116,7 +119,10 @@ describe('discover', () => {
     ]);
     createdRepos.push(dir);
 
-    const result = await discover(dir, { ...defaultOpts, includeGenerated: true });
+    const result = await discover(dir, await resolveTarget(dir, {}), {
+      ...defaultOpts,
+      includeGenerated: true,
+    });
 
     expect(result.files.sort()).toEqual(['a.txt', 'package-lock.json']);
     expect(result.warnings).toEqual([]);
@@ -136,7 +142,7 @@ describe('discover', () => {
     ]);
     createdRepos.push(dir);
 
-    const result = await discover(dir, defaultOpts);
+    const result = await discover(dir, await resolveTarget(dir, {}), defaultOpts);
 
     expect(result.files.sort()).toEqual(['.gitattributes', 'a.txt', 'package-lock.json']);
     expect(result.warnings).toEqual([]);
@@ -152,7 +158,10 @@ describe('discover', () => {
     ]);
     createdRepos.push(dir);
 
-    const result = await discover(dir, { ...defaultOpts, includeMinified: false });
+    const result = await discover(dir, await resolveTarget(dir, {}), {
+      ...defaultOpts,
+      includeMinified: false,
+    });
 
     expect(result.files).toEqual(['normal.txt']);
     expect(result.warnings).toHaveLength(1);
@@ -169,80 +178,62 @@ describe('discover', () => {
     ]);
     createdRepos.push(dir);
 
-    const result = await discover(dir, { ...defaultOpts, includeGlobs: ['*.ts'] });
+    const result = await discover(dir, await resolveTarget(dir, {}), {
+      ...defaultOpts,
+      includeGlobs: ['*.ts'],
+    });
 
     expect(result.files).toEqual(['index.ts']);
     expect(result.warnings).toEqual([]);
   });
 
-  it('resolves a tag name as the analysis target', async () => {
-    const { spawnSync } = await import('node:child_process');
-
+  it('lists and classifies files at the given rev, not the working tree', async () => {
     const dir = buildRepo([
-      {
-        author: 'Alice <a@x>',
-        date: '2024-01-01T00:00:00Z',
-        files: { 'a.txt': 'first\n' },
-      },
-      {
-        author: 'Alice <a@x>',
-        date: '2024-01-02T00:00:00Z',
-        files: { 'a.txt': 'second\n' },
-      },
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'hello\n' } },
     ]);
     createdRepos.push(dir);
-
-    // Tag the first commit
-    const logResult = spawnSync('git', ['log', '--format=%H', '--reverse'], {
-      cwd: dir,
-      encoding: 'utf8',
+    const { spawnSync } = await import('node:child_process');
+    spawnSync('git', ['checkout', '-q', '-b', 'feature'], { cwd: dir });
+    addCommit(dir, 'Bob <b@x>', '2024-01-02T00:00:00Z', {
+      'only-on-feature.txt': 'x\n',
+      'blob.bin': 'a\0b',
     });
-    const firstSha = logResult.stdout.trim().split('\n')[0] ?? '';
-    spawnSync('git', ['tag', 'v1', firstSha], { cwd: dir });
+    spawnSync('git', ['checkout', '-q', 'main'], { cwd: dir });
 
-    const result = await discover(dir, { ...defaultOpts, rev: 'v1' });
+    const result = await discover(dir, await resolveTarget(dir, { rev: 'feature' }), defaultOpts);
 
-    expect(result.headSha).toBe(firstSha);
-    expect(result.headRef).toBe('v1');
-    expect(result.range).toBeUndefined();
+    expect(result.files.sort()).toEqual(['a.txt', 'only-on-feature.txt']);
+    expect(result.warnings.map((w) => w.code)).toEqual(['FILE_SKIPPED_BINARY']);
   });
 
-  it('resolves a range and returns both endpoints', async () => {
-    const { spawnSync } = await import('node:child_process');
-
+  it('keeps binary files when includeBinary is true', async () => {
     const dir = buildRepo([
       {
         author: 'Alice <a@x>',
         date: '2024-01-01T00:00:00Z',
-        files: { 'a.txt': 'first\n' },
-      },
-      {
-        author: 'Alice <a@x>',
-        date: '2024-01-02T00:00:00Z',
-        files: { 'a.txt': 'second\n' },
+        files: { 'a.txt': 'hello\n', 'blob.bin': 'a\0b' },
       },
     ]);
     createdRepos.push(dir);
 
-    const logResult = spawnSync('git', ['log', '--format=%H', '--reverse'], {
-      cwd: dir,
-      encoding: 'utf8',
+    const result = await discover(dir, await resolveTarget(dir, {}), {
+      ...defaultOpts,
+      includeBinary: true,
     });
-    const shas = logResult.stdout.trim().split('\n');
-    const firstSha = shas[0] ?? '';
-    const secondSha = shas[1] ?? '';
-    spawnSync('git', ['tag', 'v1', firstSha], { cwd: dir });
-    spawnSync('git', ['tag', 'v2', secondSha], { cwd: dir });
 
-    const result = await discover(dir, { ...defaultOpts, range: { from: 'v1', to: 'v2' } });
+    expect(result.files.sort()).toEqual(['a.txt', 'blob.bin']);
+    expect(result.warnings).toEqual([]);
+  });
 
-    expect(result.headSha).toBe(secondSha);
-    expect(result.headRef).toBe('v2');
-    expect(result.range).toEqual({
-      fromSha: firstSha,
-      toSha: secondSha,
-      fromRef: 'v1',
-      toRef: 'v2',
-    });
+  it('ignores uncommitted changes in the working tree', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'hello\n' } },
+    ]);
+    createdRepos.push(dir);
+    rmSync(join(dir, 'a.txt'));
+
+    const result = await discover(dir, await resolveTarget(dir, {}), defaultOpts);
+
+    expect(result.files).toEqual(['a.txt']);
   });
 });

@@ -2,6 +2,7 @@ import { rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Aggregator } from '../identity/aggregator/index.js';
+import { addCommit } from '../../../tests/helpers/add-commit.js';
 import { buildRepo } from '../../../tests/helpers/build-repo.js';
 import { runLogPhase } from './run-log-phase.js';
 
@@ -111,5 +112,58 @@ describe('runLogPhase', () => {
     expect(stats.has('a@x')).toBe(false);
     expect(stats.get('b@x')?.commits).toBe(1);
     expect(stats.has('c@x')).toBe(false);
+  });
+
+  it('walks history from the given rev', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'a\n' } },
+    ]);
+    createdRepos.push(dir);
+    spawnSync('git', ['checkout', '-q', '-b', 'feature'], { cwd: dir });
+    addCommit(dir, 'Bob <b@x>', '2024-01-02T00:00:00Z', { 'b.txt': 'b\n' });
+    spawnSync('git', ['checkout', '-q', 'main'], { cwd: dir });
+
+    const agg = new Aggregator();
+    await runLogPhase(dir, agg, { rev: 'feature' });
+
+    expect(agg.getStatsForTesting().get('b@x')?.commits).toBe(1);
+  });
+
+  it('keeps only matching files and drops commits with none left', async () => {
+    const dir = buildRepo([
+      {
+        author: 'Alice <a@x>',
+        date: '2024-01-01T00:00:00Z',
+        files: { 'src/a.ts': 'one\ntwo\n', 'docs/a.md': 'doc\n' },
+      },
+      { author: 'Bob <b@x>', date: '2024-01-02T00:00:00Z', files: { 'docs/b.md': 'doc\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    const agg = new Aggregator();
+    await runLogPhase(dir, agg, { includePath: (p) => p.startsWith('src/') });
+
+    const stats = agg.getStatsForTesting();
+    expect(stats.get('a@x')).toMatchObject({ commits: 1, linesAdded: 2 });
+    expect(stats.get('a@x')?.filesSet).toEqual(new Set(['src/a.ts']));
+    expect(stats.has('b@x')).toBe(false);
+  });
+
+  it('matches renamed files by their new path', async () => {
+    const dir = buildRepo([
+      {
+        author: 'Alice <a@x>',
+        date: '2024-01-01T00:00:00Z',
+        files: { 'docs/a.txt': '1\n2\n3\n4\n' },
+      },
+    ]);
+    createdRepos.push(dir);
+    expect(spawnSync('git', ['mv', 'docs', 'src'], { cwd: dir }).status).toBe(0);
+    addCommit(dir, 'Bob <b@x>', '2024-01-02T00:00:00Z', { 'src/a.txt': '1\n2\n3\n4\n5\n' });
+
+    const agg = new Aggregator();
+    await runLogPhase(dir, agg, { includePath: (p) => p.startsWith('src/') });
+
+    expect(agg.getStatsForTesting().get('b@x')).toMatchObject({ commits: 1, linesAdded: 1 });
   });
 });
