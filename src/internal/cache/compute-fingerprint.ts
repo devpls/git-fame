@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
-const CACHE_FORMAT_VERSION = '1';
+// v2: commitRef is a resolved SHA (v1 stored the literal ref) and groupBy is keyed.
+const CACHE_FORMAT_VERSION = '2';
 
 export interface FingerprintInput {
   commitRef: string;
@@ -14,6 +15,7 @@ export interface FingerprintInput {
   includeMinified: boolean;
   includeGlobs: readonly string[];
   excludeGlobs: readonly string[];
+  groupBy: string;
   mailmapContent: string;
   gitattributesContent: string;
 }
@@ -32,6 +34,7 @@ export const computeFingerprint = (input: FingerprintInput): string => {
     String(input.includeMinified),
     [...input.includeGlobs].sort().join('\0'),
     [...input.excludeGlobs].sort().join('\0'),
+    input.groupBy,
     input.mailmapContent,
     input.gitattributesContent,
   ];

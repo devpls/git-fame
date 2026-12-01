@@ -15,11 +15,11 @@ describe('buildLogFixture', () => {
 
     expect(result).toBe(
       'abc0000000000000000000000000000000000000\x00Alice\x00alice@example.com\x001704067200\n' +
-        '10\t0\ta.txt\n',
+        '10\t0\ta.txt\x00',
     );
   });
 
-  it('separates multiple commits with a blank line', () => {
+  it('separates multiple commits with an empty field', () => {
     const result = buildLogFixture([
       {
         sha: '1111111111111111111111111111111111111111',
@@ -39,10 +39,10 @@ describe('buildLogFixture', () => {
 
     expect(result).toBe(
       '1111111111111111111111111111111111111111\x00Alice\x00alice@example.com\x001704067200\n' +
-        '1\t0\ta.txt\n' +
-        '\n' +
+        '1\t0\ta.txt\x00' +
+        '\x00' +
         '2222222222222222222222222222222222222222\x00Bob\x00bob@example.com\x001704153600\n' +
-        '2\t1\tb.txt\n',
+        '2\t1\tb.txt\x00',
     );
   });
 
@@ -57,7 +57,7 @@ describe('buildLogFixture', () => {
       },
     ]);
 
-    expect(result).toContain('-\t-\tlogo.png\n');
+    expect(result).toContain('-\t-\tlogo.png\x00');
   });
 
   it('supports commits with zero files', () => {
@@ -72,8 +72,22 @@ describe('buildLogFixture', () => {
     ]);
 
     expect(result).toBe(
-      'abc0000000000000000000000000000000000000\x00Alice\x00alice@example.com\x001704067200\n',
+      'abc0000000000000000000000000000000000000\x00Alice\x00alice@example.com\x001704067200',
     );
+  });
+
+  it('emits both paths of a rename as separate fields', () => {
+    const result = buildLogFixture([
+      {
+        sha: 'abc0000000000000000000000000000000000000',
+        authorName: 'Alice',
+        authorMail: 'alice@example.com',
+        authorTime: 1704067200,
+        files: [{ added: 1, deleted: 0, path: 'src/a.txt', oldPath: 'docs/a.txt' }],
+      },
+    ]);
+
+    expect(result).toContain('\n1\t0\t\x00docs/a.txt\x00src/a.txt\x00');
   });
 
   it('returns an empty string for an empty commit list', () => {
@@ -95,9 +109,8 @@ describe('buildLogFixture', () => {
       },
     ]);
 
-    const lines = result.split('\n');
-    expect(lines[1]).toBe('1\t0\tfirst.txt');
-    expect(lines[2]).toBe('2\t0\tsecond.txt');
-    expect(lines[3]).toBe('3\t0\tthird.txt');
+    expect(result.split('\n')[1]).toBe(
+      '1\t0\tfirst.txt\x002\t0\tsecond.txt\x003\t0\tthird.txt\x00',
+    );
   });
 });

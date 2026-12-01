@@ -55,4 +55,20 @@ describe('spawnGit', () => {
     result.stdout.resume();
     await expect(result.done).resolves.toBeUndefined();
   });
+
+  it('writes input to stdin', async () => {
+    const result = spawnGit(['hash-object', '--stdin'], process.cwd(), undefined, 'hello\n');
+    const [text] = await Promise.all([collectStream(result.stdout), result.done]);
+    expect(text.trim()).toBe('ce013625030ba8dba906f756967f9e9ca394464a');
+  });
+
+  it('survives git exiting before it reads all of stdin', async () => {
+    const result = spawnGit(
+      ['not-a-real-git-command'],
+      process.cwd(),
+      undefined,
+      'x'.repeat(4_000_000),
+    );
+    await expect(result.done).rejects.toBeInstanceOf(GitCommandError);
+  });
 });

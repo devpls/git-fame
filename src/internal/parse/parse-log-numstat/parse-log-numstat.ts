@@ -1,44 +1,47 @@
-import { appendFileEntry } from './helpers/append-file-entry.js';
 import { parseCommitHeader } from './helpers/parse-commit-header.js';
+import { parseFileEntry } from './helpers/parse-file-entry.js';
 import type { LogCommit } from './types/log-commit.type.js';
 
-const NUMSTAT_REGEX = /^(\d+|-)\t(\d+|-)\t(.+)$/;
-
+// Parses `git log -z --numstat --pretty=format:%H%x00%an%x00%ae%x00%at`.
+// Every field is NUL-terminated: four header fields (the last one carries
+// `\n<first file entry>` when the commit touches files), then file entries,
+// then an empty field closing the commit. Commits without files have no
+// closing field.
 export const parseLogNumstat = (output: string): LogCommit[] => {
+  const tokens = output.split('\0');
+  let pos = 0;
+  const next = (): string | undefined => {
+    const token = tokens[pos];
+    pos += 1;
+    return token;
+  };
+
   const results: LogCommit[] = [];
-  let current: LogCommit | null = null;
+  while (pos < tokens.length) {
+    const sha = next() ?? '';
+    if (sha === '') {
+      continue;
+    }
+    const name = next();
+    const mail = next();
+    const timeField = next();
+    if (name === undefined || mail === undefined || timeField === undefined) {
+      throw new Error('parseLogNumstat: truncated commit header');
+    }
 
-  for (const raw of output.split('\n')) {
-    if (raw.length === 0) {
+    const newline = timeField.indexOf('\n');
+    const time = newline === -1 ? timeField : timeField.slice(0, newline);
+    const commit = parseCommitHeader([sha, name, mail, time].join('\0'));
+    results.push(commit);
+    if (newline === -1) {
       continue;
     }
 
-    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
-
-    if (line.length === 0) {
-      continue;
+    let entry = timeField.slice(newline + 1);
+    while (entry !== '') {
+      commit.files.push(parseFileEntry(entry, next));
+      entry = next() ?? '';
     }
-
-    if (line.includes('\x00')) {
-      if (current !== null) {
-        results.push(current);
-      }
-      current = parseCommitHeader(line);
-      continue;
-    }
-
-    const numstatMatch = NUMSTAT_REGEX.exec(line);
-    if (numstatMatch !== null) {
-      appendFileEntry(current, numstatMatch);
-      continue;
-    }
-
-    throw new Error(`parseLogNumstat: unrecognised line: ${line}`);
   }
-
-  if (current !== null) {
-    results.push(current);
-  }
-
   return results;
 };

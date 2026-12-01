@@ -7,15 +7,17 @@ interface BlameWorkerOptions {
   rev: string;
   followRenames: boolean;
   ignoreWhitespace: boolean;
+  since?: Date;
 }
 
-const buildBlameArgs = (
-  rev: string,
-  followRenames: boolean,
-  ignoreWhitespace: boolean,
-  file: string,
-): string[] => {
+const buildBlameArgs = (options: BlameWorkerOptions, file: string): string[] => {
+  const { rev, followRenames, ignoreWhitespace, since } = options;
   const args = ['blame', '--porcelain', rev];
+  if (since !== undefined) {
+    // Lines older than `since` go to a boundary commit and are skipped; --root
+    // keeps a root commit newer than `since` from being marked as a boundary too.
+    args.push('--root', `--since=${since.toISOString()}`);
+  }
   if (followRenames) {
     args.push('-M', '-C');
   }
@@ -40,12 +42,7 @@ export const createBlameWorker = (
   return {
     blame(file: string): Promise<void> {
       return new Promise((resolve) => {
-        const args = buildBlameArgs(
-          options.rev,
-          options.followRenames,
-          options.ignoreWhitespace,
-          file,
-        );
+        const args = buildBlameArgs(options, file);
         const child = spawn('git', args, {
           cwd,
           stdio: ['ignore', 'pipe', 'ignore'],
@@ -90,7 +87,7 @@ export const createBlameWorker = (
           }
           try {
             const gk = groupBy !== undefined ? computeGroupKey(file, groupBy) : undefined;
-            countBlameLines(output, aggregator, gk);
+            countBlameLines(output, aggregator, gk, options.since !== undefined);
             if (gk !== undefined) {
               aggregator.recordFileGroup(gk, file);
             }

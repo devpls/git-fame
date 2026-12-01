@@ -10,8 +10,10 @@ import {
 } from './internal/cache/index.js';
 import { Aggregator } from './internal/identity/aggregator/index.js';
 import { discoverSubmodules } from './internal/git/discover-submodules.js';
+import { resolveTarget } from './internal/git/resolve-target.js';
 import { loadMailmap } from './internal/identity/mailmap/index.js';
 import { assembleReport } from './internal/pipeline/assemble-report.js';
+import { createLogPathFilter } from './internal/pipeline/create-log-path-filter.js';
 import { discover } from './internal/pipeline/discover.js';
 import { runBlamePhase } from './internal/pipeline/run-blame-phase.js';
 import { runLogPhase } from './internal/pipeline/run-log-phase.js';
@@ -59,7 +61,14 @@ export const analyze = async (options: AnalyzeOptions): Promise<Report> => {
     excludeGlobs,
   } = resolveDefaults(options);
 
-  const useCache = options.cache !== false;
+  const includeBinary = options.include?.binary ?? false;
+  const target = await resolveTarget(options.path, {
+    ...(options.rev !== undefined && { rev: options.rev }),
+    ...(options.range !== undefined && { range: options.range }),
+  });
+
+  // Submodule HEADs are not pinned by the parent SHA; each submodule run caches itself.
+  const useCache = options.cache !== false && options.submodules !== true && target.headSha !== '';
   let cacheFilePath: string | undefined;
 
   if (useCache) {
@@ -78,25 +87,25 @@ export const analyze = async (options: AnalyzeOptions): Promise<Report> => {
       const mailmapContent = existsSync(mailmapPath) ? readFileSync(mailmapPath, 'utf8') : '';
       const gitattrsContent = existsSync(gitattrsPath) ? readFileSync(gitattrsPath, 'utf8') : '';
 
-      let commitRef = 'HEAD';
-      if (options.rev !== undefined) {
-        commitRef = options.rev;
-      } else if (options.range !== undefined) {
-        commitRef = `${options.range.from}..${options.range.to}`;
-      }
-
       const fingerprint = computeFingerprint({
-        commitRef,
+        commitRef:
+          target.range !== undefined
+            ? `${target.range.fromSha}..${target.range.toSha}`
+            : target.headSha,
         since: options.since !== undefined ? options.since.toISOString() : '',
         until: options.until !== undefined ? options.until.toISOString() : '',
         followRenames,
         ignoreWhitespace,
         applyMailmap,
         includeGenerated,
-        includeBinary: options.include?.binary ?? false,
+        includeBinary,
         includeMinified,
         includeGlobs,
         excludeGlobs,
+        groupBy:
+          options.groupBy !== undefined
+            ? `${options.groupBy.type}:${String(options.groupBy.depth)}`
+            : '',
         mailmapContent,
         gitattributesContent: gitattrsContent,
       });
@@ -108,19 +117,24 @@ export const analyze = async (options: AnalyzeOptions): Promise<Report> => {
         const cacheDurationMs = Date.now() - startMs;
         cached.meta.durationMs = cacheDurationMs;
         cached.meta.cached = true;
+        // One cache entry serves every ref and path spelling that resolves to the same commit.
+        cached.repo.path = options.path;
+        cached.repo.headRef = target.headRef;
+        if (target.range !== undefined) {
+          cached.repo.range = target.range;
+        }
         return cached;
       }
     }
   }
 
   options.onProgress?.({ type: 'phase', phase: 'discover', path: options.path });
-  const discovered = await discover(options.path, {
+  const discovered = await discover(options.path, target, {
     includeGenerated,
+    includeBinary,
     includeMinified,
     includeGlobs,
     excludeGlobs,
-    ...(options.rev !== undefined && { rev: options.rev }),
-    ...(options.range !== undefined && { range: options.range }),
   });
   const mailmap = applyMailmap ? loadMailmap(options.path) : undefined;
   const aggregator = new Aggregator(mailmap);
@@ -130,9 +144,16 @@ export const analyze = async (options: AnalyzeOptions): Promise<Report> => {
   }
 
   options.onProgress?.({ type: 'phase', phase: 'log', path: options.path });
+  const includePath = createLogPathFilter(options.path, {
+    includeGlobs,
+    excludeGlobs,
+    includeGenerated,
+  });
   const logOptions: LogPhaseOptions = {
-    ...(discovered.range !== undefined && {
-      range: { fromSha: discovered.range.fromSha, toSha: discovered.range.toSha },
+    ...(target.headSha !== '' && { rev: target.headSha }),
+    ...(includePath !== undefined && { includePath }),
+    ...(target.range !== undefined && {
+      range: { fromSha: target.range.fromSha, toSha: target.range.toSha },
     }),
     ...(options.since !== undefined && { since: options.since }),
     ...(options.until !== undefined && { until: options.until }),
@@ -145,7 +166,12 @@ export const analyze = async (options: AnalyzeOptions): Promise<Report> => {
       options.path,
       discovered.files,
       aggregator,
-      { rev: discovered.headSha, followRenames, ignoreWhitespace },
+      {
+        rev: target.headSha,
+        followRenames,
+        ignoreWhitespace,
+        ...(options.since !== undefined && { since: options.since }),
+      },
       options.onProgress,
       options.concurrency,
       options.groupBy,
@@ -182,11 +208,11 @@ export const analyze = async (options: AnalyzeOptions): Promise<Report> => {
 
   const report = assembleReport(aggregator, {
     path: options.path,
-    headSha: discovered.headSha,
-    headRef: discovered.headRef,
+    headSha: target.headSha,
+    headRef: target.headRef,
     startedAt,
     durationMs,
-    ...(discovered.range !== undefined && { range: discovered.range }),
+    ...(target.range !== undefined && { range: target.range }),
   });
 
   if (cacheFilePath !== undefined) {

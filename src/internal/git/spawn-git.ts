@@ -19,6 +19,7 @@ export const spawnGit = (
   args: readonly string[],
   cwd: string,
   signal?: AbortSignal,
+  input?: string,
 ): SpawnGitResult => {
   if (signal?.aborted === true) {
     throw new AbortError();
@@ -26,7 +27,7 @@ export const spawnGit = (
 
   const child: ChildProcess = spawn('git', [...args], {
     cwd,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     env: { ...process.env, ...GIT_ENV_OVERRIDES },
   });
 
@@ -34,6 +35,12 @@ export const spawnGit = (
     throw new Error('spawnGit: stdout pipe is null');
   }
   const stdout = child.stdout;
+
+  if (child.stdin !== null) {
+    // EPIPE when git exits before reading all input; the exit code reports the failure.
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(input);
+  }
 
   const stderrChunks: Buffer[] = [];
   if (child.stderr !== null) {

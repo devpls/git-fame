@@ -49,7 +49,7 @@ Options:
   --rev <ref>                    Analyze at a specific commit, tag, or branch
   --from <ref>                   Start of commit range (used with --to)
   --to <ref>                     End of commit range (used with --from)
-  --since <date>                 Only count log entries after this date
+  --since <date>                 Only count changes and alive lines after this date
   --until <date>                 Only count log entries before this date
   --include-whitespace           Count whitespace-only changes
   --include-binary               Include binary files
@@ -200,8 +200,8 @@ Benchmarked on a 2800-file TypeScript repo (Apple Silicon):
 
 ## How it works
 
-1. **Discover** — `git ls-files`, filter binary/generated/minified
-2. **Log** — `git log --numstat` for additions/deletions per author
+1. **Discover** — `git ls-tree` at the analysed commit, filter binary/generated/minified from blob contents
+2. **Log** — `git log -z --numstat` for additions/deletions per author, with the same glob and generated-file filters
 3. **Blame** — parallel `git blame --porcelain -w -M -C` via persistent shell workers
 4. **Assemble** — merge into a typed `Report`
 

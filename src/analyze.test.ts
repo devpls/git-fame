@@ -3,7 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { analyze } from './analyze.js';
 import { ConflictingOptionsError } from './errors/conflicting-options.error.js';
+import { InvalidRevError } from './errors/invalid-rev.error.js';
 import { version } from './version.js';
+import { addCommit } from '../tests/helpers/add-commit.js';
 import { buildRepo } from '../tests/helpers/build-repo.js';
 import { buildRepoWithSubmodule } from '../tests/helpers/build-repo-with-submodule.js';
 
@@ -240,8 +242,8 @@ describe('analyze', () => {
     // Blame at v1: only Alice's line exists (file had only 1 line at v1)
     const alice = report.authors.find((a) => a.email === 'a@x');
     expect(alice?.linesAlive).toBe(1);
-    // Bob has no alive lines at v1 (his commit came after)
-    expect(report.authors.find((a) => a.email === 'b@x')?.linesAlive).toBe(0);
+    // Bob's commit came after v1, so he is absent from both blame and log
+    expect(report.authors.find((a) => a.email === 'b@x')).toBeUndefined();
   });
 
   it('counts only commits in range for linesAdded', async () => {
@@ -291,7 +293,7 @@ describe('analyze', () => {
     });
   });
 
-  it('filters log by since date', async () => {
+  it('filters log and alive lines by since date', async () => {
     const dir = buildRepo([
       {
         author: 'Alice <a@x>',
@@ -308,11 +310,34 @@ describe('analyze', () => {
 
     const report = await analyze({ path: dir, since: new Date('2024-03-01T00:00:00Z') });
 
-    // Alice's commit predates the since cutoff — she has linesAdded=0 (blame still counts her lines alive)
-    expect(report.authors.find((a) => a.email === 'a@x')?.linesAdded).toBe(0);
-    // Bob's commit is after the cutoff, so his linesAdded is counted
-    const bob = report.authors.find((a) => a.email === 'b@x');
-    expect(bob?.linesAdded).toBe(1);
+    // Alice's commit predates the cutoff, so neither her log entries nor her alive lines count
+    expect(report.authors.find((a) => a.email === 'a@x')).toBeUndefined();
+    expect(report.authors.find((a) => a.email === 'b@x')).toMatchObject({
+      linesAlive: 1,
+      linesAdded: 1,
+    });
+  });
+
+  it('counts alive lines of a root commit made after the since date', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-06-01T00:00:00Z', files: { 'a.txt': 'one\ntwo\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    const report = await analyze({ path: dir, since: new Date('2024-03-01T00:00:00Z') });
+
+    expect(report.authors.find((a) => a.email === 'a@x')?.linesAlive).toBe(2);
+  });
+
+  it('keeps alive lines of root commits when since is not set', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'one\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    const report = await analyze({ path: dir, cache: false });
+
+    expect(report.authors.find((a) => a.email === 'a@x')?.linesAlive).toBe(1);
   });
 
   it('merges submodule stats when submodules is true', async () => {
@@ -472,5 +497,210 @@ describe('analyze', () => {
     expect(srcEntry?.linesAlive).toBe(1);
     expect(cliEntry?.linesAlive).toBe(1);
     expect(rootEntry?.linesAlive).toBe(1);
+  });
+  it('does not return a stale cached report after a new commit', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'one\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    await analyze({ path: dir });
+    addCommit(dir, 'Bob <b@x>', '2024-01-02T00:00:00Z', { 'b.txt': 'two\n' });
+    const second = await analyze({ path: dir });
+
+    expect(second.meta.cached).toBe(false);
+    expect(second.authors.find((a) => a.email === 'b@x')?.linesAlive).toBe(1);
+  });
+
+  it('does not reuse a cached report computed without groupBy', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.ts': 'one\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    await analyze({ path: dir });
+    const grouped = await analyze({ path: dir, groupBy: { type: 'extension', depth: 0 } });
+
+    expect(grouped.breakdown).toEqual([{ group: '.ts', linesAlive: 1, files: 1 }]);
+  });
+
+  it('analyzes files and commits that exist only on the given rev', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'one\n' } },
+    ]);
+    createdRepos.push(dir);
+    spawnSync('git', ['checkout', '-q', '-b', 'feature'], { cwd: dir });
+    addCommit(dir, 'Bob <b@x>', '2024-01-02T00:00:00Z', { 'b.txt': 'two\nthree\n' });
+    spawnSync('git', ['checkout', '-q', 'main'], { cwd: dir });
+
+    const report = await analyze({ path: dir, rev: 'feature', cache: false });
+
+    const bob = report.authors.find((a) => a.email === 'b@x');
+    expect(bob).toMatchObject({ linesAlive: 2, linesAdded: 2, commits: 1, files: 1 });
+  });
+
+  it('applies includeGlobs and excludeGlobs to log stats', async () => {
+    const dir = buildRepo([
+      {
+        author: 'Alice <a@x>',
+        date: '2024-01-01T00:00:00Z',
+        files: { 'src/a.ts': 'one\ntwo\n', 'docs/a.md': 'doc\n' },
+      },
+      { author: 'Bob <b@x>', date: '2024-01-02T00:00:00Z', files: { 'docs/b.md': 'doc\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    const included = await analyze({ path: dir, includeGlobs: ['src/**'], cache: false });
+    const excluded = await analyze({ path: dir, excludeGlobs: ['*.md'], cache: false });
+
+    for (const report of [included, excluded]) {
+      expect(report.authors.find((a) => a.email === 'a@x')).toMatchObject({
+        linesAlive: 2,
+        linesAdded: 2,
+        commits: 1,
+        files: 1,
+      });
+      expect(report.authors.find((a) => a.email === 'b@x')).toBeUndefined();
+    }
+  });
+
+  it('skips binary files by default and blames them with include.binary', async () => {
+    const dir = buildRepo([
+      {
+        author: 'Alice <a@x>',
+        date: '2024-01-01T00:00:00Z',
+        files: { 'a.txt': 'one\n', 'blob.bin': 'x\0y\nz\n' },
+      },
+    ]);
+    createdRepos.push(dir);
+
+    const skipped = await analyze({ path: dir, cache: false });
+    const included = await analyze({ path: dir, include: { binary: true }, cache: false });
+
+    expect(skipped.authors[0]?.linesAlive).toBe(1);
+    expect(skipped.warnings.some((w) => w.code === 'FILE_SKIPPED_BINARY')).toBe(true);
+    expect(included.authors[0]?.linesAlive).toBe(3);
+  });
+
+  it('reports the requested ref and path on a cache hit shared by several refs', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'one\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    await analyze({ path: dir, rev: 'main' });
+    const second = await analyze({ path: `${dir}/` });
+
+    expect(second.meta.cached).toBe(true);
+    expect(second.repo.headRef).toBe('HEAD');
+    expect(second.repo.path).toBe(`${dir}/`);
+  });
+
+  it('reports the requested range refs on a cache hit', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'one\n' } },
+      { author: 'Bob <b@x>', date: '2024-01-02T00:00:00Z', files: { 'b.txt': 'two\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    await analyze({ path: dir, range: { from: 'HEAD~1', to: 'HEAD' } });
+    const second = await analyze({ path: dir, range: { from: 'main~1', to: 'main' } });
+
+    expect(second.meta.cached).toBe(true);
+    expect(second.repo.headRef).toBe('main');
+    expect(second.repo.range).toMatchObject({ fromRef: 'main~1', toRef: 'main' });
+  });
+
+  it('recomputes a cached --rev report after the branch moves', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'one\n' } },
+    ]);
+    createdRepos.push(dir);
+    spawnSync('git', ['checkout', '-q', '-b', 'feature'], { cwd: dir });
+    addCommit(dir, 'Bob <b@x>', '2024-01-02T00:00:00Z', { 'b.txt': 'two\n' });
+    spawnSync('git', ['checkout', '-q', 'main'], { cwd: dir });
+
+    const first = await analyze({ path: dir, rev: 'feature' });
+    const hit = await analyze({ path: dir, rev: 'feature' });
+    spawnSync('git', ['checkout', '-q', 'feature'], { cwd: dir });
+    addCommit(dir, 'Bob <b@x>', '2024-01-03T00:00:00Z', { 'c.txt': 'three\n' });
+    spawnSync('git', ['checkout', '-q', 'main'], { cwd: dir });
+    const moved = await analyze({ path: dir, rev: 'feature' });
+
+    expect(first.authors.find((a) => a.email === 'b@x')?.linesAlive).toBe(1);
+    expect(hit.meta.cached).toBe(true);
+    expect(moved.meta.cached).toBe(false);
+    expect(moved.authors.find((a) => a.email === 'b@x')).toMatchObject({
+      linesAlive: 2,
+      commits: 2,
+    });
+  });
+
+  it('applies globs to log stats of non-ASCII and renamed paths', async () => {
+    const dir = buildRepo([
+      {
+        author: 'Alice <a@x>',
+        date: '2024-01-01T00:00:00Z',
+        files: {
+          'src/ascii.ts': '1\n2\n',
+          'src/фото.ts': '1\n2\n3\n',
+          'docs/old.ts': '1\n2\n3\n4\n',
+        },
+      },
+    ]);
+    createdRepos.push(dir);
+    expect(spawnSync('git', ['mv', 'docs', 'lib'], { cwd: dir }).status).toBe(0);
+    addCommit(dir, 'Bob <b@x>', '2024-01-02T00:00:00Z', { 'lib/old.ts': '1\n2\n3\n4\n5\n' });
+
+    const report = await analyze({ path: dir, includeGlobs: ['**/*.ts'], cache: false });
+
+    expect(report.authors.find((a) => a.email === 'a@x')).toMatchObject({
+      linesAdded: 9,
+      files: 3,
+    });
+    expect(report.authors.find((a) => a.email === 'b@x')).toMatchObject({
+      linesAlive: 1,
+      linesAdded: 1,
+      files: 1,
+    });
+  });
+
+  it('throws InvalidRevError for an unknown rev', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'one\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    await expect(analyze({ path: dir, rev: 'nope' })).rejects.toBeInstanceOf(InvalidRevError);
+  });
+
+  it('excludes generated files from log stats unless include.generated is set', async () => {
+    const dir = buildRepo([
+      {
+        author: 'Alice <a@x>',
+        date: '2024-01-01T00:00:00Z',
+        files: { 'a.ts': 'one\n', 'package-lock.json': '{\n}\n' },
+      },
+      {
+        author: 'Bot <bot@x>',
+        date: '2024-01-02T00:00:00Z',
+        files: { 'package-lock.json': '{\n"a": 1\n}\n' },
+      },
+    ]);
+    createdRepos.push(dir);
+
+    const excluded = await analyze({ path: dir, cache: false });
+    const included = await analyze({ path: dir, include: { generated: true }, cache: false });
+
+    expect(excluded.authors.find((a) => a.email === 'a@x')).toMatchObject({
+      linesAdded: 1,
+      files: 1,
+    });
+    expect(excluded.authors.find((a) => a.email === 'bot@x')).toBeUndefined();
+    expect(included.authors.find((a) => a.email === 'a@x')).toMatchObject({
+      linesAdded: 3,
+      files: 2,
+    });
+    expect(included.authors.find((a) => a.email === 'bot@x')?.commits).toBe(1);
   });
 });

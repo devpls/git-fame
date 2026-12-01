@@ -122,4 +122,55 @@ describe('countBlameLines', () => {
     countBlameLines(fixture, aggregator);
     expect(aggregator.getStatsForTesting().get('alice@example.com')?.linesAlive).toBe(3);
   });
+
+  it('skips lines of boundary commits when skipBoundary is set', () => {
+    const fixture = buildBlameFixture([
+      {
+        sha: 'ccc0000000000000000000000000000000000000',
+        origLine: 1,
+        finalLine: 1,
+        groupCount: 1,
+        authorName: 'Alice',
+        authorMail: 'alice@example.com',
+        authorTime: 1704067200,
+        summary: 'old',
+        boundary: true,
+        filename: 'a.txt',
+        content: 'old line',
+      },
+      {
+        sha: 'ddd0000000000000000000000000000000000000',
+        origLine: 2,
+        finalLine: 2,
+        groupCount: 1,
+        authorName: 'Bob',
+        authorMail: 'bob@example.com',
+        authorTime: 1717200000,
+        summary: 'new',
+        filename: 'a.txt',
+        content: 'new line',
+      },
+      {
+        sha: 'ccc0000000000000000000000000000000000000',
+        origLine: 3,
+        finalLine: 3,
+        groupCount: 1,
+        authorName: 'Alice',
+        authorMail: 'alice@example.com',
+        authorTime: 1704067200,
+        summary: 'old',
+        boundary: true,
+        filename: 'a.txt',
+        content: 'old line again',
+      },
+    ]);
+
+    const aggregator = new Aggregator();
+    countBlameLines(fixture, aggregator, '.txt', true);
+
+    const stats = aggregator.getStatsForTesting();
+    expect(stats.get('alice@example.com')).toBeUndefined();
+    expect(stats.get('bob@example.com')?.linesAlive).toBe(1);
+    expect(aggregator.getGroupTotalsForTesting().get('.txt')?.linesAlive).toBe(1);
+  });
 });

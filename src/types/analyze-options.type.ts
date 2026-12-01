@@ -12,7 +12,7 @@ export interface AnalyzeOptions {
     to: string;
   };
 
-  /** Only count log entries after this date. Blame is always at the upper ref. */
+  /** Only count log entries, and alive lines written, after this date. */
   since?: Date;
 
   /** Only count log entries before this date. Blame is always at the upper ref. */

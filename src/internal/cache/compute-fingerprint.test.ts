@@ -14,6 +14,7 @@ const baseInput: FingerprintInput = {
   includeMinified: true,
   includeGlobs: [],
   excludeGlobs: [],
+  groupBy: '',
   mailmapContent: '',
   gitattributesContent: '',
 };
@@ -39,6 +40,12 @@ describe('computeFingerprint', () => {
   it('different followRenames produces different fingerprint', () => {
     const a = computeFingerprint(baseInput);
     const b = computeFingerprint({ ...baseInput, followRenames: false });
+    expect(a).not.toBe(b);
+  });
+
+  it('different groupBy produces different fingerprint', () => {
+    const a = computeFingerprint(baseInput);
+    const b = computeFingerprint({ ...baseInput, groupBy: 'extension:0' });
     expect(a).not.toBe(b);
   });
 
