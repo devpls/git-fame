@@ -20,7 +20,7 @@ under `docs/superpowers/plans/`.
 
 ## Stack
 
-- **Node.js ≥ 20.** ESM-only package (`"type": "module"`).
+- **Node.js ≥ 26.** ESM-only package (`"type": "module"`).
 - **TypeScript 6** with strict mode + `noUncheckedIndexedAccess` +
   `exactOptionalPropertyTypes`.
 - **zshy** for builds — bundler-free, powered by `tsc`. Replaces tsup, which
