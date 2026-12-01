@@ -207,7 +207,7 @@ Benchmarked on a 2800-file TypeScript repo (Apple Silicon):
 
 ## Requirements
 
-- Node.js >= 20
+- Node.js >= 26
 - git installed
 
 ## License
