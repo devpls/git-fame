@@ -8,6 +8,7 @@ export interface BlameOptions {
   rev: string;
   followRenames: boolean;
   ignoreWhitespace: boolean;
+  since?: Date;
 }
 
 const resolveWorkerCount = (concurrency: number | undefined, fileCount: number): number => {

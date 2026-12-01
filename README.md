@@ -49,7 +49,7 @@ Options:
   --rev <ref>                    Analyze at a specific commit, tag, or branch
   --from <ref>                   Start of commit range (used with --to)
   --to <ref>                     End of commit range (used with --from)
-  --since <date>                 Only count log entries after this date
+  --since <date>                 Only count changes and alive lines after this date
   --until <date>                 Only count log entries before this date
   --include-whitespace           Count whitespace-only changes
   --include-binary               Include binary files

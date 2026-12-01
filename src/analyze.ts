@@ -162,7 +162,12 @@ export const analyze = async (options: AnalyzeOptions): Promise<Report> => {
       options.path,
       discovered.files,
       aggregator,
-      { rev: target.headSha, followRenames, ignoreWhitespace },
+      {
+        rev: target.headSha,
+        followRenames,
+        ignoreWhitespace,
+        ...(options.since !== undefined && { since: options.since }),
+      },
       options.onProgress,
       options.concurrency,
       options.groupBy,

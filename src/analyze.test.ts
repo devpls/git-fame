@@ -293,7 +293,7 @@ describe('analyze', () => {
     });
   });
 
-  it('filters log by since date', async () => {
+  it('filters log and alive lines by since date', async () => {
     const dir = buildRepo([
       {
         author: 'Alice <a@x>',
@@ -310,11 +310,34 @@ describe('analyze', () => {
 
     const report = await analyze({ path: dir, since: new Date('2024-03-01T00:00:00Z') });
 
-    // Alice's commit predates the since cutoff — she has linesAdded=0 (blame still counts her lines alive)
-    expect(report.authors.find((a) => a.email === 'a@x')?.linesAdded).toBe(0);
-    // Bob's commit is after the cutoff, so his linesAdded is counted
-    const bob = report.authors.find((a) => a.email === 'b@x');
-    expect(bob?.linesAdded).toBe(1);
+    // Alice's commit predates the cutoff, so neither her log entries nor her alive lines count
+    expect(report.authors.find((a) => a.email === 'a@x')).toBeUndefined();
+    expect(report.authors.find((a) => a.email === 'b@x')).toMatchObject({
+      linesAlive: 1,
+      linesAdded: 1,
+    });
+  });
+
+  it('counts alive lines of a root commit made after the since date', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-06-01T00:00:00Z', files: { 'a.txt': 'one\ntwo\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    const report = await analyze({ path: dir, since: new Date('2024-03-01T00:00:00Z') });
+
+    expect(report.authors.find((a) => a.email === 'a@x')?.linesAlive).toBe(2);
+  });
+
+  it('keeps alive lines of root commits when since is not set', async () => {
+    const dir = buildRepo([
+      { author: 'Alice <a@x>', date: '2024-01-01T00:00:00Z', files: { 'a.txt': 'one\n' } },
+    ]);
+    createdRepos.push(dir);
+
+    const report = await analyze({ path: dir, cache: false });
+
+    expect(report.authors.find((a) => a.email === 'a@x')?.linesAlive).toBe(1);
   });
 
   it('merges submodule stats when submodules is true', async () => {
