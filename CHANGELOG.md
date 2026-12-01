@@ -1,3 +1,11 @@
+## [0.4.1](https://github.com/devpls/git-fame/compare/v0.4.0...v0.4.1) (2026-12-01)
+
+### Bug Fixes
+
+- apply --since to alive lines by skipping blame boundary commits ([324ebe0](https://github.com/devpls/git-fame/commit/324ebe0d948bfb47850e34e27314200b7c3a214f))
+- exclude generated files from log stats like from alive lines ([abdb7bb](https://github.com/devpls/git-fame/commit/abdb7bb81bc1c09dfda05cf4d10c0b99fc09e8fd))
+- key cache by SHA, read --rev from git objects, filter log by globs ([3287c88](https://github.com/devpls/git-fame/commit/3287c885ec1b6f6a0c2928196e42707c8e6328d2))
+
 # [0.4.0](https://github.com/devpls/git-fame/compare/v0.3.0...v0.4.0) (2026-04-28)
 
 ### Features
